@@ -1,66 +1,34 @@
 import React, {
-  useReducer,
-  useEffect,
-  useState,
   useCallback,
+  useEffect,
   useMemo,
+  useState,
 } from 'react';
-import type {
-  Task,
-  TaskInput,
-  FilterType,
-  ToastMessage,
-  ToastType,
-} from '../types/task';
-import { TaskContext } from './taskContextObject';
-import { taskReducer, type TaskState } from '../reducers/taskReducer';
-import { initialTasks } from '../data/initialTasks';
-import { useLocalStorage } from '../hooks/useLocalStorage';
-
-const TASKS_STORAGE_KEY = 'study-planner-tasks-v1';
-const FILTER_STORAGE_KEY = 'study-planner-filter-v1';
-const UNDO_DURATION = 5000;
-
-
-
-
-function initTaskState(): TaskState {
-  try {
-    const saved = window.localStorage.getItem(TASKS_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) {
-        return { tasks: parsed, pendingDeleteId: null };
-      }
-    }
-  } catch (error) {
-    console.error('Пошкоджені дані в localStorage, завантажено початкові:', error);
-  }
-  return { tasks: initialTasks, pendingDeleteId: null };
-}
+import { taskRepository } from '../repositories/taskRepository';
+import { useAuth } from '../hooks/useAuth';
+import type { Task, TaskInput, ToastMessage, ToastType } from '../types/task';
+import { TaskContext, type TasksLoadStatus } from './taskContextObject';
 
 export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [state, dispatch] = useReducer(taskReducer, undefined, initTaskState);
-  const [filter, setFilter] = useLocalStorage<FilterType>(
-    FILTER_STORAGE_KEY,
-    'all'
-  );
-  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const { user } = useAuth();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [status, setStatus] = useState<TasksLoadStatus>('loading');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const showToast = useCallback(
     (
       text: string,
       type: ToastType = 'info',
-      options?: { undoable?: boolean; duration?: number }
+      options?: { duration?: number }
     ) => {
       setToast({
         id: Date.now(),
         text,
         type,
-        undoable: options?.undoable ?? false,
+        undoable: false,
         duration: options?.duration ?? 3000,
       });
     },
@@ -71,42 +39,56 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({
     setToast(null);
   }, []);
 
-  // 1. Синхронізація tasks з localStorage
-  useEffect(() => {
+  const fetchTasks = useCallback(async (signal?: AbortSignal) => {
+    setStatus('loading');
+    setErrorMessage(null);
     try {
-      window.localStorage.setItem(
-        TASKS_STORAGE_KEY,
-        JSON.stringify(state.tasks)
+      const data = await taskRepository.getAll(20, 0, signal);
+      setTasks(data.tasks);
+      setStatus('success');
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      setStatus('error');
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Не вдалося завантажити список завдань.'
       );
-    } catch (error) {
-      console.error('Не вдалося зберегти завдання в localStorage:', error);
     }
-  }, [state.tasks]);
+  }, []);
 
-  // 2. Синхронізація заголовка вкладки браузера з кількістю невиконаних завдань
   useEffect(() => {
-    const activeCount = state.tasks.filter((t) => !t.completed).length;
+    const controller = new AbortController();
+
+    taskRepository
+      .getAll(20, 0, controller.signal)
+      .then((data) => {
+        setTasks(data.tasks);
+        setStatus('success');
+        setErrorMessage(null);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === 'AbortError') return;
+        setStatus('error');
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : 'Не вдалося завантажити список завдань.'
+        );
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  // Синхронізація заголовка вкладки браузера з кількістю невиконаних завдань
+  useEffect(() => {
+    const activeCount = tasks.filter((t) => !t.completed).length;
     document.title = `Study Planner (${activeCount} active)`;
-  }, [state.tasks]);
+  }, [tasks]);
 
-  // 3. Таймер для Undoable Delete (side effect)
+  // Автоматичне приховування Toast-повідомлень
   useEffect(() => {
-    if (state.pendingDeleteId === null) return;
-
-    const timerId = window.setTimeout(() => {
-      const deletedId = state.pendingDeleteId!;
-      dispatch({ type: 'confirmDelete', payload: { id: deletedId } });
-      showToast('Завдання остаточно видалено', 'info', { duration: 2500 });
-    }, UNDO_DURATION);
-
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [state.pendingDeleteId, showToast]);
-
-  // 4. Автоматичне приховування звичайних Toast-повідомлень
-  useEffect(() => {
-    if (!toast || toast.undoable) return;
+    if (!toast) return;
 
     const timerId = window.setTimeout(() => {
       setToast(null);
@@ -117,114 +99,110 @@ export const TaskProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [toast]);
 
-  const addTask = useCallback(
-    (data: TaskInput) => {
-      if (!data.title.trim()) {
-        showToast('Назва завдання не може бути порожньою', 'error');
-        return;
-      }
-      dispatch({ type: 'add', payload: data });
-      showToast('Завдання успішно додано!', 'success');
+  const reloadTasks = useCallback(async () => {
+    await fetchTasks();
+  }, [fetchTasks]);
+
+  const createTask = useCallback(
+    async (data: TaskInput): Promise<Task> => {
+      const createdTask = await taskRepository.create({
+        ...data,
+        completed: false,
+        createdBy: user?.username ?? 'guest',
+      });
+      setTasks((prev) => [createdTask, ...prev]);
+      showToast('Завдання успішно створено!', 'success');
+      return createdTask;
     },
-    [showToast]
+    [user?.username, showToast]
   );
 
   const updateTask = useCallback(
-    (id: number, data: TaskInput) => {
-      if (!data.title.trim()) {
-        showToast('Назва завдання не може бути порожньою', 'error');
-        return;
+    async (
+      id: number,
+      updates: Partial<Task>,
+      options?: { silent?: boolean }
+    ): Promise<Task> => {
+      const updatedTask = await taskRepository.update(id, updates);
+      setTasks((prev) =>
+        prev.map((item) => (item.id === id ? updatedTask : item))
+      );
+      if (!options?.silent) {
+        showToast('Зміни збережено!', 'success');
       }
-      dispatch({ type: 'update', payload: { id, data } });
-      setEditingTask(null);
-      showToast('Зміни збережено!', 'success');
+      return updatedTask;
     },
     [showToast]
   );
 
-  const toggleTask = useCallback((id: number) => {
-    dispatch({ type: 'toggle', payload: { id } });
-  }, []);
-
-  const requestDelete = useCallback(
-    (id: number) => {
-      // Якщо вже є інше завдання, яке чекає на видалення — підтверджуємо його
-      if (state.pendingDeleteId !== null && state.pendingDeleteId !== id) {
-        dispatch({
-          type: 'confirmDelete',
-          payload: { id: state.pendingDeleteId },
+  const toggleTask = useCallback(
+    async (task: Task): Promise<void> => {
+      try {
+        const updatedTask = await taskRepository.update(task.id, {
+          completed: !task.completed,
         });
+        setTasks((prev) =>
+          prev.map((item) => (item.id === task.id ? updatedTask : item))
+        );
+        showToast(
+          updatedTask.completed
+            ? 'Завдання позначено як виконане'
+            : 'Завдання повернуто в активні',
+          'info',
+          { duration: 2200 }
+        );
+      } catch {
+        showToast('Не вдалося оновити статус завдання', 'error');
       }
-
-      if (editingTask?.id === id) {
-        setEditingTask(null);
-      }
-
-      const targetTask = state.tasks.find((t) => t.id === id);
-      dispatch({ type: 'requestDelete', payload: { id } });
-      showToast(
-        `Завдання «${targetTask?.title ?? ''}» буде видалено`,
-        'warning',
-        { undoable: true, duration: UNDO_DURATION }
-      );
     },
-    [state.pendingDeleteId, state.tasks, editingTask, showToast]
+    [showToast]
   );
 
-  const undoDelete = useCallback(() => {
-    if (state.pendingDeleteId === null) return;
-    dispatch({ type: 'undoDelete' });
-    showToast('Видалення скасовано', 'success', { duration: 2000 });
-  }, [state.pendingDeleteId, showToast]);
+  const deleteTask = useCallback(
+    async (id: number): Promise<void> => {
+      await taskRepository.delete(id);
+      setTasks((prev) => prev.filter((item) => item.id !== id));
+      showToast('Завдання видалено', 'success');
+    },
+    [showToast]
+  );
 
-  const resetTasks = useCallback(() => {
-    dispatch({ type: 'reset' });
-    setEditingTask(null);
-    showToast('Дані скинуто до початкових', 'info');
-  }, [showToast]);
-
-  const startEditing = useCallback((task: Task) => {
-    setEditingTask(task);
-  }, []);
-
-  const cancelEditing = useCallback(() => {
-    setEditingTask(null);
+  const syncTaskInList = useCallback((task: Task) => {
+    setTasks((prev) => {
+      const exists = prev.some((item) => item.id === task.id);
+      if (!exists) return prev;
+      return prev.map((item) => (item.id === task.id ? task : item));
+    });
   }, []);
 
   const value = useMemo(
     () => ({
-      tasks: state.tasks,
-      filter,
-      setFilter,
-      editingTask,
-      startEditing,
-      cancelEditing,
-      pendingDeleteId: state.pendingDeleteId,
+      tasks,
+      status,
+      errorMessage,
       toast,
+      showToast,
       dismissToast,
-      addTask,
+      reloadTasks,
+      createTask,
       updateTask,
       toggleTask,
-      requestDelete,
-      undoDelete,
-      resetTasks,
+      deleteTask,
+      syncTaskInList,
     }),
     [
-      state.tasks,
-      state.pendingDeleteId,
-      filter,
-      setFilter,
-      editingTask,
-      startEditing,
-      cancelEditing,
+      tasks,
+      status,
+      errorMessage,
       toast,
+      showToast,
       dismissToast,
-      addTask,
+      reloadTasks,
+      createTask,
       updateTask,
       toggleTask,
-      requestDelete,
-      undoDelete,
-      resetTasks,
+      deleteTask,
+      syncTaskInList,
     ]
   );
 
