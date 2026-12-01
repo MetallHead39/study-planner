@@ -2,6 +2,8 @@ export type Priority = 'low' | 'medium' | 'high';
 
 export type FilterType = 'all' | 'active' | 'completed';
 
+export type PriorityFilterType = 'all' | Priority;
+
 export interface Task {
   id: number;
   title: string;
@@ -9,6 +11,10 @@ export interface Task {
   completed: boolean;
   priority: Priority;
   category: string;
+  // Client-owned metadata: DummyJSON /todos API не повертає ці поля,
+  // тому при мапінгу підставляються дефолтні або локально збережені значення.
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface TaskInput {
@@ -16,12 +22,6 @@ export interface TaskInput {
   description: string;
   priority: Priority;
   category: string;
-}
-
-export interface PendingDeletion {
-  task: Task;
-  startedAt: number;
-  duration: number; // 5000 мс
 }
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error';

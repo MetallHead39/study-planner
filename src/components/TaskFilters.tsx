@@ -1,38 +1,89 @@
 import React from 'react';
-import type { FilterType } from '../types/task';
-import { useTaskContext } from '../hooks/useTaskContext';
+import type { FilterType, PriorityFilterType, Task } from '../types/task';
 import './TaskFilters.scss';
 
-const FILTERS: { value: FilterType; label: string }[] = [
+interface TaskFiltersProps {
+  tasks: Task[];
+  statusFilter: FilterType;
+  priorityFilter: PriorityFilterType;
+  onStatusChange: (status: FilterType) => void;
+  onPriorityChange: (priority: PriorityFilterType) => void;
+}
+
+const STATUS_FILTERS: { value: FilterType; label: string }[] = [
   { value: 'all', label: 'Всі' },
-  { value: 'active', label: 'Не виконані' },
+  { value: 'active', label: 'Активні' },
   { value: 'completed', label: 'Виконані' },
 ];
 
-export const TaskFilters: React.FC = () => {
-  const { filter, setFilter, tasks } = useTaskContext();
+const PRIORITY_FILTERS: { value: PriorityFilterType; label: string }[] = [
+  { value: 'all', label: 'Будь-який пріоритет' },
+  { value: 'high', label: 'Високий' },
+  { value: 'medium', label: 'Середній' },
+  { value: 'low', label: 'Низький' },
+];
 
-  const getCount = (type: FilterType) => {
-    if (type === 'all') return tasks.length;
-    if (type === 'completed') return tasks.filter((t) => t.completed).length;
-    return tasks.filter((t) => !t.completed).length;
+export const TaskFilters: React.FC<TaskFiltersProps> = ({
+  tasks,
+  statusFilter,
+  priorityFilter,
+  onStatusChange,
+  onPriorityChange,
+}) => {
+  const getStatusCount = (type: FilterType) => {
+    const byPriority =
+      priorityFilter === 'all'
+        ? tasks
+        : tasks.filter((t) => t.priority === priorityFilter);
+
+    if (type === 'all') return byPriority.length;
+    if (type === 'completed') return byPriority.filter((t) => t.completed).length;
+    return byPriority.filter((t) => !t.completed).length;
   };
 
   return (
-    <div className="task-filters" role="group" aria-label="Фільтр завдань">
-      {FILTERS.map((item) => (
-        <button
-          key={item.value}
-          type="button"
-          className={`task-filters__btn ${
-            filter === item.value ? 'task-filters__btn--active' : ''
-          }`}
-          onClick={() => setFilter(item.value)}
+    <div className="task-filters">
+      <div
+        className="task-filters__group"
+        role="group"
+        aria-label="Фільтр за статусом"
+      >
+        {STATUS_FILTERS.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            className={`task-filters__btn ${
+              statusFilter === item.value ? 'task-filters__btn--active' : ''
+            }`}
+            onClick={() => onStatusChange(item.value)}
+          >
+            {item.label}
+            <span className="task-filters__badge">
+              {getStatusCount(item.value)}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="task-filters__priority">
+        <label className="task-filters__label" htmlFor="filter-priority">
+          Пріоритет:
+        </label>
+        <select
+          id="filter-priority"
+          className="task-filters__select"
+          value={priorityFilter}
+          onChange={(e) =>
+            onPriorityChange(e.target.value as PriorityFilterType)
+          }
         >
-          {item.label}
-          <span className="task-filters__badge">{getCount(item.value)}</span>
-        </button>
-      ))}
+          {PRIORITY_FILTERS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 };

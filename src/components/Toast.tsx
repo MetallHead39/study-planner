@@ -3,7 +3,7 @@ import { useTaskContext } from '../hooks/useTaskContext';
 import './Toast.scss';
 
 export const Toast: React.FC = () => {
-  const { toast, undoDelete, dismissToast } = useTaskContext();
+  const { toast, dismissToast } = useTaskContext();
 
   if (!toast) return null;
 
@@ -17,15 +17,6 @@ export const Toast: React.FC = () => {
       <div className="toast__content">
         <span className="toast__text">{toast.text}</span>
         <div className="toast__actions">
-          {toast.undoable && (
-            <button
-              type="button"
-              className="toast__undo-btn"
-              onClick={undoDelete}
-            >
-              Undo
-            </button>
-          )}
           <button
             type="button"
             className="toast__close-btn"
@@ -36,13 +27,6 @@ export const Toast: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {toast.undoable && (
-        <div
-          className="toast__progress"
-          style={{ animationDuration: `${toast.duration ?? 5000}ms` }}
-        />
-      )}
     </div>
   );
 };
